@@ -149,14 +149,20 @@ void FluidityApplyAnimationSpeed(BOOL enabled, double openSpeed,
         FluidityLog([NSString stringWithFormat:
             @"requested enabled=%d open=%.2f close=%.2f sync_home=%d",
             enabled ? 1 : 0, openSpeed, closeSpeed, syncHome ? 1 : 0]);
-        report(FluidityPhaseKASLR);
-        int status = krw_init(^(NSString *line) {
-            FluidityLog(line);
-            if ([line containsString:@"KASLR RESOLVED"] ||
-                [line containsString:@"KASLR CACHE HIT"]) {
-                report(FluidityPhaseExploit);
-            }
-        });
+        int status = KRWStatusOK;
+        if (krw_is_ready()) {
+            FluidityLog(@"reusing live KRW session; skipping KASLR/exploit init");
+            report(FluidityPhaseFind);
+        } else {
+            report(FluidityPhaseKASLR);
+            status = krw_init(^(NSString *line) {
+                FluidityLog(line);
+                if ([line containsString:@"KASLR RESOLVED"] ||
+                    [line containsString:@"KASLR CACHE HIT"]) {
+                    report(FluidityPhaseExploit);
+                }
+            });
+        }
         if (status != KRWStatusOK) {
             FluidityLog([NSString stringWithFormat:@"krw_init failed: %@",
                 krw_last_error()]);
@@ -173,10 +179,13 @@ void FluidityApplyAnimationSpeed(BOOL enabled, double openSpeed,
 
         BOOL passed = RunAnimationSpeed(enabled, openSpeed, closeSpeed,
                                         syncHome, report);
-        // The socket carrier must be torn down before the app can be
-        // suspended or killed; otherwise the kernel keeps pointing its
-        // receive queue at this app's locked page and a swipe-away panics.
-        FluidityCleanupKRW(passed ? @"apply done" : @"apply failed");
+        // Keep the KRW session alive for fast Apply Again while this app
+        // stays in the foreground.  The lifecycle hooks tear it down when
+        // the app enters the background or is about to terminate, before
+        // the kernel can see a dangling socket carrier.
+        FluidityLog(passed ?
+            @"apply done; KRW session kept alive for Apply Again" :
+            @"apply failed; KRW session kept alive for retry");
         atomic_store_explicit(&gFluidityBusy, NO, memory_order_release);
         FluiditySetIdleTimerDisabled(NO);
         report(passed ? FluidityPhaseDone : FluidityPhaseFailed);
