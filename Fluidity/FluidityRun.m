@@ -73,9 +73,15 @@ static void FluidityInstallLifecycleHooks(void)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserverForName:UIApplicationDidBecomeActiveNotification
+                            object:nil queue:nil
+                        usingBlock:^(__unused NSNotification *note) {
+            FluiditySetIdleTimerDisabled(YES);
+        }];
         [center addObserverForName:UIApplicationDidEnterBackgroundNotification
                             object:nil queue:nil
                         usingBlock:^(__unused NSNotification *note) {
+            FluiditySetIdleTimerDisabled(NO);
             if (!atomic_load_explicit(&gFluidityBusy,
                                       memory_order_acquire)) {
                 FluidityCleanupKRW(@"backgrounded while idle");
@@ -141,7 +147,6 @@ void FluidityApplyAnimationSpeed(BOOL enabled, double openSpeed,
         if (!FluidityIsSupportedDevice()) {
             FluidityLog(@"unsupported device or build");
             atomic_store_explicit(&gFluidityBusy, NO, memory_order_release);
-            FluiditySetIdleTimerDisabled(NO);
             report(FluidityPhaseFailed);
             return;
         }
@@ -167,7 +172,6 @@ void FluidityApplyAnimationSpeed(BOOL enabled, double openSpeed,
             FluidityLog([NSString stringWithFormat:@"krw_init failed: %@",
                 krw_last_error()]);
             atomic_store_explicit(&gFluidityBusy, NO, memory_order_release);
-            FluiditySetIdleTimerDisabled(NO);
             report(FluidityPhaseFailed);
             return;
         }
@@ -187,7 +191,8 @@ void FluidityApplyAnimationSpeed(BOOL enabled, double openSpeed,
             @"apply done; KRW session kept alive for Apply Again" :
             @"apply failed; KRW session kept alive for retry");
         atomic_store_explicit(&gFluidityBusy, NO, memory_order_release);
-        FluiditySetIdleTimerDisabled(NO);
+        // Keep the screen awake for the entire foreground session; the
+        // background observer restores the system idle timer.
         report(passed ? FluidityPhaseDone : FluidityPhaseFailed);
     });
 }
