@@ -2,6 +2,8 @@
 #import "remotecall/duo_milestone.h"
 #import "remotecall/duo_worker_io.h"
 #import "krw.h"
+#import <UIKit/UIKit.h>
+#import <stdatomic.h>
 
 static void FluidityLog(NSString *line)
 {
@@ -43,6 +45,57 @@ BOOL FluidityIsSupportedDevice(void)
     return krw_duo_remotecall_milestone_is_supported() != NO;
 }
 
+static _Atomic BOOL gFluidityBusy;
+
+static void FluiditySetIdleTimerDisabled(BOOL disabled)
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIApplication.sharedApplication.idleTimerDisabled = disabled;
+    });
+}
+
+static void FluidityCleanupKRW(NSString *reason)
+{
+    if (!krw_is_ready()) {
+        FluidityLog([NSString stringWithFormat:
+            @"KRW cleanup (%@): already clean", reason]);
+        return;
+    }
+    int status = krw_deinit();
+    FluidityLog([NSString stringWithFormat:
+        @"KRW cleanup (%@): status=%d%@", reason, status,
+        status == KRWStatusOK ? @"" :
+            [NSString stringWithFormat:@" error=%@", krw_last_error()]]);
+}
+
+static void FluidityInstallLifecycleHooks(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserverForName:UIApplicationDidEnterBackgroundNotification
+                            object:nil queue:nil
+                        usingBlock:^(__unused NSNotification *note) {
+            if (!atomic_load_explicit(&gFluidityBusy,
+                                      memory_order_acquire)) {
+                FluidityCleanupKRW(@"backgrounded while idle");
+            } else {
+                FluidityLog(@"backgrounded while apply is still running; "
+                            @"keeping KRW alive so the in-flight RemoteCall "
+                            @"can finish instead of wedging the kernel");
+            }
+        }];
+        [center addObserverForName:UIApplicationWillTerminateNotification
+                            object:nil queue:nil
+                        usingBlock:^(__unused NSNotification *note) {
+            if (!atomic_load_explicit(&gFluidityBusy,
+                                      memory_order_acquire)) {
+                FluidityCleanupKRW(@"app terminating");
+            }
+        }];
+    });
+}
+
 static BOOL RunAnimationSpeed(BOOL enabled, double openSpeed,
                               double closeSpeed, BOOL syncHome,
                               void (^report)(FluidityPhase))
@@ -81,9 +134,14 @@ void FluidityApplyAnimationSpeed(BOOL enabled, double openSpeed,
                                  void (^phase)(FluidityPhase))
 {
     void (^report)(FluidityPhase) = [phase copy];
+    FluidityInstallLifecycleHooks();
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        atomic_store_explicit(&gFluidityBusy, YES, memory_order_release);
+        FluiditySetIdleTimerDisabled(YES);
         if (!FluidityIsSupportedDevice()) {
             FluidityLog(@"unsupported device or build");
+            atomic_store_explicit(&gFluidityBusy, NO, memory_order_release);
+            FluiditySetIdleTimerDisabled(NO);
             report(FluidityPhaseFailed);
             return;
         }
@@ -102,6 +160,8 @@ void FluidityApplyAnimationSpeed(BOOL enabled, double openSpeed,
         if (status != KRWStatusOK) {
             FluidityLog([NSString stringWithFormat:@"krw_init failed: %@",
                 krw_last_error()]);
+            atomic_store_explicit(&gFluidityBusy, NO, memory_order_release);
+            FluiditySetIdleTimerDisabled(NO);
             report(FluidityPhaseFailed);
             return;
         }
@@ -113,6 +173,12 @@ void FluidityApplyAnimationSpeed(BOOL enabled, double openSpeed,
 
         BOOL passed = RunAnimationSpeed(enabled, openSpeed, closeSpeed,
                                         syncHome, report);
+        // The socket carrier must be torn down before the app can be
+        // suspended or killed; otherwise the kernel keeps pointing its
+        // receive queue at this app's locked page and a swipe-away panics.
+        FluidityCleanupKRW(passed ? @"apply done" : @"apply failed");
+        atomic_store_explicit(&gFluidityBusy, NO, memory_order_release);
+        FluiditySetIdleTimerDisabled(NO);
         report(passed ? FluidityPhaseDone : FluidityPhaseFailed);
     });
 }
