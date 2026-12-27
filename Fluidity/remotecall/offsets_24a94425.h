@@ -224,6 +224,7 @@ typedef enum {
     KRWDuoRemoteCallTarget24A446,
     KRWDuoRemoteCallTarget24B156H18,
     KRWDuoRemoteCallTarget24B119H15G,
+    KRWDuoRemoteCallTarget24B156A15,
 } KRWDuoRemoteCallTarget;
 
 static inline int KRWDuoSystemValueEquals(const char *name,
@@ -256,6 +257,9 @@ static inline KRWDuoRemoteCallTarget KRWDuoRemoteCallCurrentTarget(void)
         } else if (KRWDuoSystemValueEquals("hw.machine", "iPhone15,4") &&
                    KRWDuoSystemValueEquals("kern.osversion", "24B119")) {
             target = KRWDuoRemoteCallTarget24B119H15G;
+        } else if (KRWDuoSystemValueEquals("hw.machine", "iPhone14,2") &&
+                   KRWDuoSystemValueEquals("kern.osversion", "24B156")) {
+            target = KRWDuoRemoteCallTarget24B156A15;
         } else {
             target = KRWDuoRemoteCallTargetUnsupported;
         }
@@ -371,6 +375,73 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
         });
         return &offsets;
     }
+
+    if (target == KRWDuoRemoteCallTarget24B156A15) {
+        static dispatch_once_t once;
+        static KRWDuoRemoteCallOffsets offsets;
+        dispatch_once(&once, ^{
+            // iPhone13 Pro (iPhone14,2) / iOS 27.2.1 (24B156), A15 39-bit.
+            // Global addresses and socket carrier come from Cyanide's
+            // 24B156 profile; the TRO frame slot is the A15
+            // thread_set_exception_ports_internal slow-lock return
+            // 0xfffffff00a23e85c (x27 spilled at fp-0x48).
+            memset(&offsets, 0, sizeof(offsets));
+            offsets.allproc = UINT64_C(0xfffffff00adb4640);
+            offsets.pid_hash_descriptor = UINT64_C(0xfffffff00adf42d8);
+
+            offsets.proc_list_next = 0x0;
+            offsets.proc_ro = 0x18;
+            offsets.proc_ro_task = 0x8;
+            offsets.proc_ro_ucred = 0x30;
+            offsets.proc_pid = 0x60;
+            offsets.proc_name = 0x56d;
+            offsets.proc_task = 0x768;
+            offsets.proc_pid_hash_link = 0xa0;
+
+            offsets.task_threads = 0x50;
+            offsets.task_map = 0x28;
+            offsets.task_itk_space = 0x310;
+            offsets.task_exc_guard = 0x614;
+            offsets.task_shared_region_slide = 0x644;
+
+            offsets.thread_task_threads = 0x400;
+            offsets.thread_t_tro = 0x410;
+            offsets.thread_options = 0xc8;
+            offsets.thread_machine_flags = 0x100;
+            offsets.thread_control_port = 0x448;
+            offsets.thread_machine_user_state = 0x108;
+            offsets.thread_machine_kstackptr = 0x150;
+            offsets.thread_machine_cpu_data = 0x1b8;
+            offsets.thread_rop_pid = 0x1d0;
+            offsets.thread_jop_pid = 0x1d8;
+            offsets.thread_mutex_lck_mtx_data = 0x438;
+            offsets.thread_ctid = 0x4e8;
+            offsets.thread_mach_exc_os_reason = 0x3b0;
+            offsets.thread_mach_exc_type = 0x3b4;
+            offsets.thread_mach_exc_code = 0x3b8;
+            offsets.thread_mach_exc_subcode = 0x3c0;
+            offsets.thread_ipc_active = 0x42b;
+            offsets.thread_ast = 0x42c;
+            offsets.thread_size = 0x5d0;
+
+            offsets.cpu_active_thread = 0x30;
+            offsets.cpu_pending_ast = 0x4c;
+
+            offsets.thread_ro_owner = 0x0;
+            offsets.thread_ro_task = 0x28;
+            offsets.thread_ro_exc_actions = 0x30;
+
+            offsets.arm_kernel_saved_state_sp = 0x60;
+            offsets.ipc_space_table = 0x48;
+            offsets.ipc_entry_object = 0x0;
+            offsets.ipc_entry_size = 0x18;
+            offsets.ipc_port_kobject = 0x50;
+
+            offsets.a16_39bit = 1;
+            offsets.lr_after_mtx_lock = UINT64_C(0xfffffff00a23e85c);
+        });
+        return &offsets;
+    }
     return NULL;
 }
 
@@ -379,6 +450,14 @@ static inline int KRWDuoRemoteCallIsA16_39Bit(void)
     const KRWDuoRemoteCallOffsets *offsets =
         KRWDuoRemoteCallOffsetsForCurrentTarget();
     return offsets && offsets->a16_39bit != 0;
+}
+
+/* True only for the A16/H15G build whose exception guard encoding differs
+ * from the A15/A13 24B156 legacy record. */
+static inline int KRWDuoRemoteCallIsA16_GuardLayout(void)
+{
+    return KRWDuoRemoteCallCurrentTarget() ==
+        KRWDuoRemoteCallTarget24B119H15G;
 }
 
 /* Existing call sites use both address-of and direct-member forms. */

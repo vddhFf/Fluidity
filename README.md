@@ -14,10 +14,14 @@ pairs with a verified offset table:
 | iPhone 18 Pro (`iPhone19,2`) | 27.0.1 | `24A446` |
 | iPhone 17 Pro (`iPhone18,1`) | 27.2.1 | `24B156` |
 | iPhone 15 (`iPhone15,4`) | 27.2 | `24B119` |
+| iPhone 13 Pro (`iPhone14,2`) | 27.2.1 | `24B156` |
 
 ## Usage
 
 1. Build and install `Fluidity.xcodeproj` on a supported device.
+   Place the exact-build kernelcache at `Documents/kernelcache` (or
+   `Documents/kernelcache.<profile>`) inside the app's container; the app
+   reads that local file instead of downloading or bundling one.
 2. Choose the open and close animation speeds (`1.00x` is stock; lower values
    are slower and smoother, higher values are faster).
 3. Tap **Apply to SpringBoard**.

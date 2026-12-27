@@ -570,7 +570,9 @@ static BOOL RCResolveProcByPID(pid_t wanted, uint64_t slide,
         cachedSlide = slide;
     }
 
-    BOOL a16Layout = o->a16_39bit != 0;
+    // Only A16/H15G uses the 0xff shift field; A15/A13 24B156 keep the
+    // legacy 0x3f descriptor format.
+    BOOL a16Layout = KRWDuoRemoteCallIsA16_GuardLayout();
     unsigned shift = (unsigned)((descriptor >> 48) &
         (a16Layout ? 0xff : 0x3f));
     if (shift < 32 || shift > 63) {
@@ -1026,7 +1028,7 @@ static BOOL RCPrepareCrossProcessExceptionReply(
             @"target was already handling a Mach exception before arming");
         return NO;
     }
-    if (o->a16_39bit) {
+    if (KRWDuoRemoteCallIsA16_GuardLayout()) {
         // A16/H15G: exact-zero the options qword, then restore the low options
         // with a nonzero high lane (max carrier ordering).  The target is
         // parked in exception delivery, so the transient scheduling bits in
@@ -2603,7 +2605,7 @@ static BOOL RCDuoEnableNoPtrauthThreadState(
     krw_log_block_t logger, NSError **error) {
     const KRWDuoRemoteCallOffsets *o = &kKRWDuoRemoteCallOffsetsCurrent;
     uint64_t desired;
-    if (o->a16_39bit) {
+    if (KRWDuoRemoteCallIsA16_GuardLayout()) {
         // H15G max-write ordering needs a nonzero high lane; the upper dword
         // at thread+0x104 is padding before machine.contextData and unread.
         desired = (UINT64_C(1) << 32) |
@@ -2921,7 +2923,7 @@ static BOOL RCRunDuoRemoteCall(const RCDuoAnimSpeedOptions *animOptions,
                   @"thread mach_exc code") ||
         !RCRead64(astWordAddress, &originalASTWord, &operationError,
                   @"thread AST qword")) goto cleanup;
-    if (a16Layout &&
+    if (KRWDuoRemoteCallIsA16_GuardLayout() &&
         !RCRead64(subcodeAddress, &originalSubcode, &operationError,
                   @"thread mach_exc subcode")) goto cleanup;
     unsigned guardShift = (o->task_exc_guard & 7U) * 8U;
@@ -2930,7 +2932,7 @@ static BOOL RCRunDuoRemoteCall(const RCDuoAnimSpeedOptions *animOptions,
         operationError = RCError(44, @"task_exc_guard high bits were nonzero");
         goto cleanup;
     }
-    if (a16Layout) {
+    if (KRWDuoRemoteCallIsA16_GuardLayout()) {
         // A16 flow adds MP_DELIVER monotonically; the non-fatal guard code
         // below prevents a fatal delivery even if other flags are set.
         deliverGuardWord = originalGuardWord;
@@ -3095,7 +3097,7 @@ static BOOL RCRunDuoRemoteCall(const RCDuoAnimSpeedOptions *animOptions,
     // intentionally an exact (potentially decreasing) update. Preserve the
     // neighboring task field and mutate SpringBoard only after the signer,
     // dummy thread, and exception port are all prepared.
-    if (a16Layout) {
+    if (KRWDuoRemoteCallIsA16_GuardLayout()) {
         if (deliverGuardWord != originalGuardWord) {
             guardPatched = YES;
             if (!RCWriteMonotonicMax64(guardWordAddress, deliverGuardWord,
@@ -3146,7 +3148,7 @@ static BOOL RCRunDuoRemoteCall(const RCDuoAnimSpeedOptions *animOptions,
     RCLog(logger,
         @"RC DUO INJECT fields_ready=1 info=0x%016llx code=0x%016llx",
         armedMachInfo, armedCode);
-    if (a16Layout && originalSubcode != 0) {
+    if (KRWDuoRemoteCallIsA16_GuardLayout() && originalSubcode != 0) {
         if (!RCWrite64(subcodeAddress, 0, &operationError,
                        @"thread mach_exc guard subcode zero")) goto cleanup;
         subcodePatched = YES;
